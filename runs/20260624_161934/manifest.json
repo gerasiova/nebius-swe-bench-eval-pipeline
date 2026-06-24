@@ -1,0 +1,9 @@
+{
+  "run_id": "20260624_161934",
+  "config": "/home/tony/nebius/assignment3.3/runs/20260624_161934/config.json",
+  "predictions": "/home/tony/nebius/assignment3.3/runs/20260624_161934/run-agent/preds.json",
+  "trajectories": "/home/tony/nebius/assignment3.3/runs/20260624_161934/run-agent",
+  "eval_logs": "/home/tony/nebius/assignment3.3/runs/20260624_161934/run-eval/logs",
+  "eval_reports": "/home/tony/nebius/assignment3.3/runs/20260624_161934/run-eval/reports",
+  "metrics": "/home/tony/nebius/assignment3.3/runs/20260624_161934/metrics.json"
+}

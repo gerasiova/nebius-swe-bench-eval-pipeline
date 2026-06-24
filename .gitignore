@@ -7,6 +7,8 @@ __pycache__
 /trajectory.json
 
 /logs/
+/mlruns/
+/mlruns.db
 
 mini-swe-agent/
 SWE-bench/
