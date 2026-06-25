@@ -2,7 +2,7 @@ import json
 import os
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from airflow.decorators import dag, task
@@ -12,13 +12,22 @@ RUNS_DIR = PROJECT_ROOT / "runs"
 
 
 def _env(extra: dict) -> dict:
-    """Build subprocess env: current env + project venv on PATH + extra vars."""
-    venv_bin = str(PROJECT_ROOT / ".venv" / "bin")
-    return {
-        **os.environ,
-        "PATH": venv_bin + ":" + os.environ.get("PATH", ""),
-        **extra,
-    }
+    """Build subprocess env with the right PATH for both standalone and Docker modes."""
+    paths = [os.environ.get("PATH", "")]
+    # ~/.local/bin: pip --user installs go here (e.g. mini-extra inside Docker)
+    local_bin = Path.home() / ".local" / "bin"
+    if local_bin.exists():
+        paths.insert(0, str(local_bin))
+    # .venv/bin: standalone mode only. In Docker, shebangs inside .venv point to
+    # host-absolute paths that don't exist in the container, so skip it.
+    if not Path("/.dockerenv").exists():
+        venv_bin = PROJECT_ROOT / ".venv" / "bin"
+        if venv_bin.exists():
+            paths.insert(0, str(venv_bin))
+    env = {**os.environ, "PATH": ":".join(paths), **extra}
+    # Airflow Docker image sets PYTHONNOUSERSITE=True, hiding ~/.local packages.
+    env.pop("PYTHONNOUSERSITE", None)
+    return env
 
 
 @dag(
@@ -26,6 +35,10 @@ def _env(extra: dict) -> dict:
     start_date=datetime(2024, 1, 1),
     schedule=None,
     catchup=False,
+    default_args={
+        "retries": 1,
+        "retry_delay": timedelta(minutes=2),
+    },
     params={
         "split": "test",
         "subset": "verified",
@@ -38,7 +51,7 @@ def _env(extra: dict) -> dict:
 )
 def evaluate_agent():
 
-    @task
+    @task(execution_timeout=timedelta(minutes=5))
     def prepare_run(**context):
         params = context["params"]
         run_id = params.get("run_id") or datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -59,7 +72,7 @@ def evaluate_agent():
 
         return run_config
 
-    @task
+    @task(execution_timeout=timedelta(hours=2))
     def run_agent(run_config: dict):
         run_id = run_config["run_id"]
         run_agent_dir = RUNS_DIR / run_id / "run-agent"
@@ -82,7 +95,7 @@ def evaluate_agent():
 
         return run_config
 
-    @task
+    @task(execution_timeout=timedelta(hours=1))
     def run_eval(run_config: dict):
         run_id = run_config["run_id"]
         preds_path = RUNS_DIR / run_id / "run-agent" / "preds.json"
@@ -115,7 +128,7 @@ def evaluate_agent():
 
         return run_config
 
-    @task
+    @task(execution_timeout=timedelta(minutes=10), retries=2)
     def summarize_and_log(run_config: dict):
         import mlflow
 
@@ -152,7 +165,9 @@ def evaluate_agent():
         }
         (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2))
 
-        mlflow.set_tracking_uri(f"sqlite:///{PROJECT_ROOT}/mlruns.db")
+        mlflow.set_tracking_uri(
+            os.environ.get("MLFLOW_TRACKING_URI", f"sqlite:///{PROJECT_ROOT}/mlruns.db")
+        )
         mlflow.set_experiment("swe-bench-eval")
 
         with mlflow.start_run(run_name=run_id):

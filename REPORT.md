@@ -40,7 +40,68 @@ docker pull docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-13033:lates
 docker pull docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-13236:latest
 ```
 
-## Running the Pipeline
+## Docker Compose Deployment
+
+Альтернативный способ запуска — весь стек в контейнерах одной командой.
+
+**Services:**
+- `postgres` — metadata DB for Airflow
+- `mlflow` — MLflow tracking server at `http://localhost:5000`
+- `airflow-webserver` — Airflow UI at `http://localhost:8080`
+- `airflow-scheduler` — DAG scheduler
+
+The project directory is bind-mounted into Airflow containers at `/opt/project`, so DAGs, scripts, and the host `.venv` (with mini-swe-agent and swebench) are available without rebuilding the image. Run artifacts appear under `runs/` on the host as usual.
+
+**First-time setup:**
+
+```bash
+docker compose build
+docker compose run --rm airflow-init   # init DB + create admin user
+```
+
+**Start all services:**
+
+```bash
+docker compose up -d
+```
+
+**Stop:**
+
+```bash
+docker compose down
+```
+
+MLflow data persists in `mlruns.db` and `mlruns_artifacts/` in the project directory (bind-mounted into all containers), so it survives container restarts. To reset MLflow state: `rm mlruns.db`.
+
+**Credentials:** Airflow UI login is `admin` / `admin`.
+
+> **Note:** `NEBIUS_API_KEY` and `DOCKER_GID` are read automatically from `.env`. Find your Docker GID with `getent group docker | cut -d: -f3` and add it to `.env`.
+
+## Screenshots
+
+**Airflow DAG — completed pipeline run:**
+
+![Airflow DAG](screenshots/airflow_dag.png)
+
+**Airflow — run history:**
+
+![Airflow Runs](screenshots/airflow_runs.png)
+
+**MLflow — logged evaluation runs:**
+
+![MLflow Runs](screenshots/mlflow_runs.png)
+
+## Running the Pipeline (Docker Compose)
+
+Start all services:
+
+```bash
+docker compose up -d
+```
+
+Open Airflow at `http://localhost:8080` (login: `admin` / `admin`), find `evaluate_agent`, click **Trigger DAG w/ config**. MLflow UI is at `http://localhost:5000`.
+
+## Running the Pipeline (standalone)
 
 Start Airflow (runs on port 8080):
 
@@ -48,7 +109,7 @@ Start Airflow (runs on port 8080):
 bash run-airflow-standalone.sh
 ```
 
-Open `http://localhost:8080`, find the `evaluate_agent` DAG, and click **Trigger DAG w/ config**. The default parameters run 3 instances from `verified/test` with model `nebius/moonshotai/Kimi-K2.6`:
+Open `http://localhost:8080` (login: `admin` / `admin`), find the `evaluate_agent` DAG, and click **Trigger DAG w/ config**. The default parameters run 3 instances from `verified/test` with model `nebius/moonshotai/Kimi-K2.6`:
 
 ```json
 {
@@ -108,10 +169,28 @@ Open `http://localhost:5000`, navigate to experiment **swe-bench-eval**. Each DA
 
 ## Completed Run Example
 
-**Run ID:** `20260624_161934`  
+### Docker Compose run
+
+**Run ID:** `20260625_203000`  
 **Model:** `nebius/moonshotai/Kimi-K2.6`  
 **Dataset:** SWE-bench Verified, test split, slice `0:3` (astropy instances)  
-**Workers:** 3
+**Workers:** 3  
+**Deployment:** docker-compose
+
+| Instance | Patch size | Resolved |
+|---|---:|---|
+| `astropy__astropy-12907` | 504 chars | ❌ No |
+| `astropy__astropy-13033` | 1020 chars | ❌ No |
+| `astropy__astropy-13236` | 1924 chars | ❌ No |
+
+**Results:** 0/3 resolved. The agent generated non-empty patches for all three instances; none passed the unit tests on this run.
+
+All artifacts are under `runs/20260625_203000/`.
+
+### Standalone run (best result)
+
+**Run ID:** `20260624_161934`  
+**Deployment:** standalone Airflow (`run-airflow-standalone.sh`)
 
 | Instance | Resolved |
 |---|---|
@@ -119,9 +198,9 @@ Open `http://localhost:5000`, navigate to experiment **swe-bench-eval**. Each DA
 | `astropy__astropy-13033` | ❌ No |
 | `astropy__astropy-13236` | ✅ Yes |
 
-**Results:** 2/3 resolved, `resolved_rate = 0.6667`
+**Results:** 2/3 resolved, `resolved_rate = 0.6667`. Artifacts under `runs/20260624_161934/`.
 
-All artifacts are committed under `runs/20260624_161934/`.
+LLM outputs are non-deterministic; resolved rate varies between runs.
 
 ## Rerun Instructions
 

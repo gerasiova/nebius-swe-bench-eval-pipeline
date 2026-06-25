@@ -1,0 +1,8 @@
+.venv/
+runs/
+__pycache__/
+.ruff_cache/
+mlruns.db
+mlruns/
+*.log
+.env

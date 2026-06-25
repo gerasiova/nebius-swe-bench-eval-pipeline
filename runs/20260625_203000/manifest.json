@@ -1,0 +1,9 @@
+{
+  "run_id": "20260625_203000",
+  "config": "/opt/project/runs/20260625_203000/config.json",
+  "predictions": "/opt/project/runs/20260625_203000/run-agent/preds.json",
+  "trajectories": "/opt/project/runs/20260625_203000/run-agent",
+  "eval_logs": "/opt/project/runs/20260625_203000/run-eval/logs",
+  "eval_reports": "/opt/project/runs/20260625_203000/run-eval/reports",
+  "metrics": "/opt/project/runs/20260625_203000/metrics.json"
+}

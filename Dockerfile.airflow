@@ -1,0 +1,25 @@
+FROM apache/airflow:2.10.0
+
+USER root
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg && \
+    install -m 0755 -d /etc/apt/keyrings && \
+    curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg && \
+    chmod a+r /etc/apt/keyrings/docker.gpg && \
+    echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian bookworm stable" \
+        > /etc/apt/sources.list.d/docker.list && \
+    apt-get update && \
+    apt-get install -y --no-install-recommends docker-ce-cli && \
+    rm -rf /var/lib/apt/lists/*
+
+# mlflow is imported directly in the DAG (summarize_and_log task),
+# so it must be available in the Airflow Python environment.
+# mini-swe-agent and swebench run via subprocess using the project .venv
+# that is bind-mounted from the host at /opt/project/.venv.
+# Install into system site-packages (as root via python3 -m pip to bypass the
+# Airflow pip wrapper). PYTHONNOUSERSITE=True is set by the Airflow image, so
+# user-level installs (~/.local) are invisible to subprocesses started by the
+# DAG. System site-packages are always accessible.
+RUN python3 -m pip install --no-cache-dir mlflow mini-swe-agent swebench
+
+USER airflow

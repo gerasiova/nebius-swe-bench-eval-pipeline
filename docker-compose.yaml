@@ -1,0 +1,101 @@
+# Airflow + MLflow deployment.
+# NEBIUS_API_KEY is read automatically from .env in the same directory.
+#
+# First run:
+#   docker compose build
+#   docker compose up airflow-init      # initialize DB + admin user (one-time)
+#   docker compose up -d                # start all services
+#
+# Airflow UI: http://localhost:8080  (admin / admin)
+# MLflow UI:  http://localhost:5000
+#
+# The project directory is bind-mounted to /opt/project inside Airflow containers,
+# so DAGs, scripts, and the host .venv are all available. Run artifacts appear
+# under runs/ on the host just as with the standalone setup.
+
+x-airflow-common:
+  &airflow-common
+  build:
+    context: .
+    dockerfile: Dockerfile.airflow
+  environment:
+    &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres/airflow
+    AIRFLOW__CORE__DAGS_FOLDER: /opt/project/dags
+    AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+    AIRFLOW__WEBSERVER__SECRET_KEY: 'swe-bench-eval-secret'
+    NEBIUS_API_KEY: ${NEBIUS_API_KEY}
+    MLFLOW_TRACKING_URI: sqlite:////opt/project/mlruns.db
+  group_add:
+    - "${DOCKER_GID}"
+  volumes:
+    - .:/opt/project
+    - /var/run/docker.sock:/var/run/docker.sock
+    - airflow-logs:/opt/airflow/logs
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:latest
+    ports:
+      - "5000:5000"
+    volumes:
+      - .:/opt/project
+    command: >
+      mlflow server
+      --host 0.0.0.0
+      --port 5000
+      --backend-store-uri sqlite:////opt/project/mlruns.db
+      --default-artifact-root /opt/project/mlruns_artifacts
+
+  airflow-init:
+    <<: *airflow-common
+    command:
+      - bash
+      - -c
+      - "airflow db migrate && airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true"
+    restart: "no"
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: airflow webserver
+    ports:
+      - "8080:8080"
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: airflow scheduler
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres-data:
+  mlflow-data:
+  airflow-logs:
