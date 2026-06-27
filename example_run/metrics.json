@@ -1,0 +1,12 @@
+{
+  "submitted_instances": 3,
+  "resolved_instances": 1,
+  "resolved_rate": 0.3333,
+  "resolved_ids": [
+    "astropy__astropy-12907"
+  ],
+  "unresolved_ids": [
+    "astropy__astropy-13033",
+    "astropy__astropy-13236"
+  ]
+}
