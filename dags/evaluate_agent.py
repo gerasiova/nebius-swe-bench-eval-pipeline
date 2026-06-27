@@ -1,33 +1,36 @@
 import json
 import os
 import shutil
-import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from typing import Sequence
+
 from airflow.decorators import dag, task
+from airflow.providers.docker.operators.docker import DockerOperator as _DockerOperator
+from docker.types import Mount
+
+
+class DockerOperator(_DockerOperator):
+    # Prevent Airflow from trying to load .sh paths as Jinja template files.
+    template_ext: Sequence[str] = ()
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 RUNS_DIR = PROJECT_ROOT / "runs"
 
+# Host-side project path — needed for DockerOperator volume mounts.
+# Inside docker-compose containers PROJECT_ROOT is /opt/project, but
+# DockerOperator talks to the host Docker daemon which requires the real host path.
+HOST_ROOT = os.environ.get("HOST_PROJECT_ROOT", str(PROJECT_ROOT))
 
-def _env(extra: dict) -> dict:
-    """Build subprocess env with the right PATH for both standalone and Docker modes."""
-    paths = [os.environ.get("PATH", "")]
-    # ~/.local/bin: pip --user installs go here (e.g. mini-extra inside Docker)
-    local_bin = Path.home() / ".local" / "bin"
-    if local_bin.exists():
-        paths.insert(0, str(local_bin))
-    # .venv/bin: standalone mode only. In Docker, shebangs inside .venv point to
-    # host-absolute paths that don't exist in the container, so skip it.
-    if not Path("/.dockerenv").exists():
-        venv_bin = PROJECT_ROOT / ".venv" / "bin"
-        if venv_bin.exists():
-            paths.insert(0, str(venv_bin))
-    env = {**os.environ, "PATH": ":".join(paths), **extra}
-    # Airflow Docker image sets PYTHONNOUSERSITE=True, hiding ~/.local packages.
-    env.pop("PYTHONNOUSERSITE", None)
-    return env
+RUNNER_IMAGE = "swe-bench-runner:latest"
+
+
+def _docker_mounts() -> list:
+    return [
+        Mount(source="/var/run/docker.sock", target="/var/run/docker.sock", type="bind"),
+        Mount(source=HOST_ROOT, target="/opt/project", type="bind"),
+    ]
 
 
 @dag(
@@ -72,66 +75,85 @@ def evaluate_agent():
 
         return run_config
 
-    @task(execution_timeout=timedelta(hours=2))
-    def run_agent(run_config: dict):
+    # run_agent runs mini-swe-agent inside an isolated Docker container.
+    # The runner image is built from the project Dockerfile (docker build -t swe-bench-runner .).
+    # It receives all experiment params via environment variables and writes
+    # trajectories + preds.json to /opt/project/runs/<run_id>/run-agent/
+    # (bind-mounted from the host).
+    run_agent = DockerOperator(
+        task_id="run_agent",
+        image=RUNNER_IMAGE,
+        command=["bash", "/mlops-assignment/scripts/mini-swe-bench-batch.sh"],
+        working_dir="/opt/project",
+        environment={
+            "NEBIUS_API_KEY": os.environ.get("NEBIUS_API_KEY", ""),
+            "SPLIT": "{{ dag_run.conf.get('split', params.split) }}",
+            "SUBSET": "{{ dag_run.conf.get('subset', params.subset) }}",
+            "TASK_SLICE": "{{ dag_run.conf.get('task_slice', params.task_slice) }}",
+            "MODEL": "{{ dag_run.conf.get('model', params.model) }}",
+            "WORKERS": "{{ dag_run.conf.get('workers', params.workers) }}",
+            "MSWEA_COST_TRACKING": "ignore_errors",
+            "OUTPUT_DIR": "/opt/project/runs/{{ ti.xcom_pull(task_ids='prepare_run')['run_id'] }}/run-agent",
+        },
+        mounts=_docker_mounts(),
+        docker_url="unix:///var/run/docker.sock",
+        mount_tmp_dir=False,
+        auto_remove="success",
+        do_xcom_push=False,
+        retries=1,
+        execution_timeout=timedelta(hours=2),
+    )
+
+    # run_eval evaluates the generated patches using the SWE-bench harness.
+    # Like run_agent, it runs in the same runner image with Docker socket access
+    # so the harness can spin up per-instance evaluation containers.
+    run_eval = DockerOperator(
+        task_id="run_eval",
+        image=RUNNER_IMAGE,
+        command=["bash", "/mlops-assignment/scripts/swe-bench-eval.sh"],
+        working_dir="/opt/project",
+        environment={
+            "PREDICTIONS_PATH": "/opt/project/runs/{{ ti.xcom_pull(task_ids='prepare_run')['run_id'] }}/run-agent/preds.json",
+            "WORKERS": "{{ dag_run.conf.get('workers', params.workers) }}",
+            "RUN_ID": "{{ ti.xcom_pull(task_ids='prepare_run')['run_id'] }}",
+        },
+        mounts=_docker_mounts(),
+        docker_url="unix:///var/run/docker.sock",
+        mount_tmp_dir=False,
+        auto_remove="success",
+        do_xcom_push=False,
+        retries=1,
+        execution_timeout=timedelta(hours=1),
+    )
+
+    @task(execution_timeout=timedelta(minutes=10), retries=2)
+    def collect_eval_output(**context):
+        """Move eval logs and reports into runs/<run_id>/run-eval/ structure."""
+        run_config = context["ti"].xcom_pull(task_ids="prepare_run")
         run_id = run_config["run_id"]
-        run_agent_dir = RUNS_DIR / run_id / "run-agent"
-        run_agent_dir.mkdir(parents=True, exist_ok=True)
+        run_dir = RUNS_DIR / run_id
 
-        subprocess.run(
-            ["bash", str(PROJECT_ROOT / "scripts" / "mini-swe-bench-batch.sh")],
-            cwd=PROJECT_ROOT,
-            env=_env({
-                "SPLIT": run_config["split"],
-                "SUBSET": run_config["subset"],
-                "TASK_SLICE": run_config["task_slice"],
-                "MODEL": run_config["model"],
-                "WORKERS": str(run_config["workers"]),
-                "OUTPUT_DIR": str(run_agent_dir),
-                "MSWEA_COST_TRACKING": "ignore_errors",
-            }),
-            check=True,
-        )
-
-        return run_config
-
-    @task(execution_timeout=timedelta(hours=1))
-    def run_eval(run_config: dict):
-        run_id = run_config["run_id"]
-        preds_path = RUNS_DIR / run_id / "run-agent" / "preds.json"
-
-        subprocess.run(
-            ["bash", str(PROJECT_ROOT / "scripts" / "swe-bench-eval.sh")],
-            cwd=PROJECT_ROOT,
-            env=_env({
-                "PREDICTIONS_PATH": str(preds_path),
-                "WORKERS": str(run_config["workers"]),
-                "RUN_ID": run_id,
-            }),
-            check=True,
-        )
-
-        # Move eval output into runs/<run_id>/run-eval/
-        run_eval_dir = RUNS_DIR / run_id / "run-eval"
+        run_eval_dir = run_dir / "run-eval"
         run_eval_dir.mkdir(parents=True, exist_ok=True)
 
         eval_logs_src = PROJECT_ROOT / "logs" / "run_evaluation" / run_id
         if eval_logs_src.exists():
-            shutil.move(str(eval_logs_src), str(run_eval_dir / "logs"))
+            shutil.copytree(str(eval_logs_src), str(run_eval_dir / "logs"), dirs_exist_ok=True)
 
         reports_dir = run_eval_dir / "reports"
         reports_dir.mkdir(exist_ok=True)
         model_escaped = run_config["model"].replace("/", "__")
         summary_src = PROJECT_ROOT / f"{model_escaped}.{run_id}.json"
         if summary_src.exists():
-            shutil.move(str(summary_src), str(reports_dir / summary_src.name))
+            shutil.copy2(str(summary_src), str(reports_dir / summary_src.name))
 
         return run_config
 
     @task(execution_timeout=timedelta(minutes=10), retries=2)
-    def summarize_and_log(run_config: dict):
+    def summarize_and_log(**context):
         import mlflow
 
+        run_config = context["ti"].xcom_pull(task_ids="collect_eval_output")
         run_id = run_config["run_id"]
         run_dir = RUNS_DIR / run_id
 
@@ -188,10 +210,8 @@ def evaluate_agent():
             mlflow.log_artifact(str(run_dir / "metrics.json"))
             mlflow.log_artifact(str(run_dir / "config.json"))
 
-    config = prepare_run()
-    config = run_agent(config)
-    config = run_eval(config)
-    summarize_and_log(config)
+    prepare = prepare_run()
+    prepare >> run_agent >> run_eval >> collect_eval_output() >> summarize_and_log()
 
 
 evaluate_agent()

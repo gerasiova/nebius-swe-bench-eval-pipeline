@@ -27,6 +27,7 @@ x-airflow-common:
     AIRFLOW__WEBSERVER__SECRET_KEY: 'swe-bench-eval-secret'
     NEBIUS_API_KEY: ${NEBIUS_API_KEY}
     MLFLOW_TRACKING_URI: sqlite:////opt/project/mlruns.db
+    HOST_PROJECT_ROOT: ${HOST_PROJECT_ROOT}
   group_add:
     - "${DOCKER_GID}"
   volumes:

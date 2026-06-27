@@ -1,0 +1,13 @@
+2026-06-27 11:55:34,492 - minisweagent - INFO - Loading dataset princeton-nlp/SWE-Bench_Verified, split test...
+2026-06-27 11:55:41,224 - minisweagent - INFO - Instance slice: 500 -> 3 instances
+2026-06-27 11:55:41,225 - minisweagent - INFO - Running on 3 instances...
+2026-06-27 11:55:41,225 - minisweagent - INFO - Building agent config from specs: ['/mlops-assignment/.venv/lib/python3.14/site-packages/minisweagent/config/benchmarks/swebench.yaml']
+2026-06-27 11:55:46,475 - minisweagent.environment - DEBUG - Starting container with command: docker run -d --name minisweagent-bff509fa -w /testbed --rm docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-12907:latest sleep 2h
+2026-06-27 11:55:46,476 - minisweagent.environment - DEBUG - Starting container with command: docker run -d --name minisweagent-4eeb49db -w /testbed --rm docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-13033:latest sleep 2h
+2026-06-27 11:55:46,476 - minisweagent.environment - DEBUG - Starting container with command: docker run -d --name minisweagent-f447f39a -w /testbed --rm docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-13236:latest sleep 2h
+2026-06-27 11:55:47,306 - minisweagent.environment - INFO - Started container minisweagent-4eeb49db with ID 1e3bc63b7676f446c3a0a83e2a22d9d5b50142bd9d005a06b29484992927a623
+2026-06-27 11:55:47,389 - minisweagent.environment - INFO - Started container minisweagent-bff509fa with ID b5883fbf3c17bcc184def8f481f931caea5a963e0ec03ea24ef9e769669b6a2e
+2026-06-27 11:55:47,423 - minisweagent.environment - INFO - Started container minisweagent-f447f39a with ID d016535206f36a834a81099b0764246a44b24a98d09ed945cc38bc9a8a03acba
+2026-06-27 11:56:55,916 - minisweagent - INFO - Saved trajectory to '/opt/project/runs/20260627_115527/run-agent/astropy__astropy-12907/astropy__astropy-12907.traj.json'
+2026-06-27 12:00:19,159 - minisweagent - INFO - Saved trajectory to '/opt/project/runs/20260627_115527/run-agent/astropy__astropy-13033/astropy__astropy-13033.traj.json'
+2026-06-27 12:02:16,543 - minisweagent - INFO - Saved trajectory to '/opt/project/runs/20260627_115527/run-agent/astropy__astropy-13236/astropy__astropy-13236.traj.json'
