@@ -214,11 +214,36 @@ LLM outputs are non-deterministic; resolved rate varies between runs.
 
 ## Rerun Instructions
 
-To reproduce this run:
+To reproduce this run from a fresh clone:
 
-1. Build the runner image: `docker build -t swe-bench-runner:latest .`
-2. Ensure SWE-bench Docker images are cached (see Setup above)
-3. Trigger the DAG with:
+```bash
+git clone <repo-url>
+cd <repo-folder>
+cp .env.example .env
+# Fill in NEBIUS_API_KEY, DOCKER_GID, and HOST_PROJECT_ROOT in .env
+# HOST_PROJECT_ROOT must be the absolute host path, e.g.:
+echo "HOST_PROJECT_ROOT=$(pwd)" >> .env
+```
+
+Pre-pull the SWE-bench evaluation images (one-time, ~2 GB total):
+
+```bash
+docker pull docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-12907:latest
+docker pull docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-13033:latest
+docker pull docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-13236:latest
+```
+
+Build all images and start the stack:
+
+```bash
+docker build -t swe-bench-runner:latest .
+docker compose build
+docker compose run --rm airflow-init
+docker compose up -d
+```
+
+Open Airflow at `http://localhost:8080` (admin / admin), find `evaluate_agent`, click **Trigger DAG w/ config** and paste:
+
 ```json
 {
   "split": "test",
@@ -231,6 +256,6 @@ To reproduce this run:
 }
 ```
 
-Results may differ slightly due to LLM non-determinism, but the same instances will be evaluated.
+Results may differ slightly due to LLM non-determinism, but the same instances will be evaluated. Artifacts are uploaded to MinIO at `http://localhost:9001` after the run completes.
 
 To run a different slice or model, change `task_slice` (e.g. `"3:6"`) or `model` in the trigger config.
