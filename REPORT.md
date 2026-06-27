@@ -114,9 +114,9 @@ MLflow data persists in `mlruns.db` and `mlruns_artifacts/` in the project direc
 
 ![MLflow Runs](screenshots/mlflow_runs.png)
 
-**MinIO — uploaded run artifacts:**
+**Object Storage (MinIO) — uploaded run artifacts:**
 
-![MinIO Artifacts](screenshots/minio_artifacts.png)
+![Object Storage Artifacts](screenshots/object_storage_artifacts.png)
 
 ## Running the Pipeline (Docker Compose)
 
@@ -208,7 +208,7 @@ Open `http://localhost:5000`, navigate to experiment **swe-bench-eval**. Each DA
 | `astropy__astropy-13033` | ❌ No |
 | `astropy__astropy-13236` | ✅ Yes |
 
-**Results:** 2/3 resolved, `resolved_rate = 0.6667`. All five pipeline tasks completed successfully. Artifacts under `runs/20260627_115527/`.
+**Results:** 2/3 resolved, `resolved_rate = 0.6667`. All six pipeline tasks completed successfully. Artifacts under `runs/20260627_115527/` and uploaded to object storage at `s3://swe-bench-artifacts/runs/20260627_115527/` (MinIO endpoint: `http://localhost:9000`).
 
 LLM outputs are non-deterministic; resolved rate varies between runs.
 
