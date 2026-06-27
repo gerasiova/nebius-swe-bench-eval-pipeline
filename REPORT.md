@@ -2,21 +2,31 @@
 
 ## Architecture
 
-The pipeline is implemented as an Airflow DAG (`dags/evaluate_agent.py`) with four sequential tasks:
+The pipeline is implemented as an Airflow DAG (`dags/evaluate_agent.py`) with five sequential tasks:
 
 ```
-prepare_run → run_agent → run_eval → summarize_and_log
+prepare_run → run_agent → run_eval → collect_eval_output → summarize_and_log
 ```
 
 **`prepare_run`** reads Airflow parameters, generates a `run_id` (timestamp-based if not provided), creates the run directory `runs/<run-id>/`, and writes `config.json` with all experiment parameters.
 
-**`run_agent`** calls `scripts/mini-swe-bench-batch.sh` via subprocess, passing parameters as environment variables. The script runs `mini-extra swebench` (mini-swe-agent) against the selected SWE-bench instances. Results (trajectories, `preds.json`) are written directly to `runs/<run-id>/run-agent/`.
+**`run_agent`** executes `scripts/mini-swe-bench-batch.sh` inside the `swe-bench-runner` Docker image via DockerOperator. The script runs `mini-extra swebench` (mini-swe-agent) against the selected SWE-bench instances. Results (trajectories, `preds.json`) are written to `runs/<run-id>/run-agent/` on the host via a bind mount.
 
-**`run_eval`** calls `scripts/swe-bench-eval.sh` via subprocess, pointing it to `preds.json` from the previous step. The SWE-bench harness applies each patch in an isolated Docker container and runs the relevant unit tests. Evaluation logs and the summary report are moved to `runs/<run-id>/run-eval/`.
+**`run_eval`** executes `scripts/swe-bench-eval.sh` inside the same runner image via DockerOperator. The SWE-bench harness applies each patch in a sibling Docker container and runs the relevant unit tests. Evaluation logs and the summary report are written to `runs/<run-id>/run-eval/`.
+
+**`collect_eval_output`** moves evaluation output files into the run directory. Because the runner container runs as root, this step uses `shutil.copytree` to copy root-owned files that the Airflow process (UID 50000) cannot rename directly.
 
 **`summarize_and_log`** parses the evaluation summary, writes `runs/<run-id>/metrics.json` and `manifest.json`, then logs parameters and metrics to MLflow.
 
 The scripts (`mini-swe-bench-batch.sh`, `swe-bench-eval.sh`) are fully parametrized via environment variables with sensible defaults, so they can also be run manually outside Airflow.
+
+### DockerOperator (DooD)
+
+`run_agent` and `run_eval` use DockerOperator with Docker-out-of-Docker (DooD): the Airflow container mounts `/var/run/docker.sock`, so DockerOperator spawns sibling containers on the host Docker daemon. Key configuration choices:
+
+- `mount_tmp_dir=False` — prevents DockerOperator from creating a host-incompatible tmpfs mount
+- `template_ext=()` — disables Jinja template file loading for `.sh` paths passed as commands
+- `HOST_PROJECT_ROOT` env var — the bind mount source must be a host-absolute path (not a container path)
 
 ## Setup
 
@@ -26,13 +36,17 @@ The scripts (`mini-swe-bench-batch.sh`, `swe-bench-eval.sh`) are fully parametri
 git clone <repo-url>
 cd <repo-folder>
 cp .env.example .env
-# Add your NEBIUS_API_KEY to .env
+# Fill in NEBIUS_API_KEY, DOCKER_GID, HOST_PROJECT_ROOT in .env
 uv sync
 ```
 
-**Pre-pull Docker images** (one-time, images are cached after first pull):
+**Build the runner image** (one-time, needed before triggering the DAG):
 
-The SWE-bench harness pulls per-instance Docker images on first use. For the default slice (`0:3` of `verified/test`), pre-pull the three astropy images:
+```bash
+docker build -t swe-bench-runner:latest .
+```
+
+**Pre-pull SWE-bench evaluation images** (one-time, images are cached after first pull):
 
 ```bash
 docker pull docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-12907:latest
@@ -42,7 +56,7 @@ docker pull docker.io/swebench/sweb.eval.x86_64.astropy_1776_astropy-13236:lates
 
 ## Docker Compose Deployment
 
-Альтернативный способ запуска — весь стек в контейнерах одной командой.
+The full stack (Airflow + MLflow + PostgreSQL) runs with a single command.
 
 **Services:**
 - `postgres` — metadata DB for Airflow
@@ -75,7 +89,9 @@ MLflow data persists in `mlruns.db` and `mlruns_artifacts/` in the project direc
 
 **Credentials:** Airflow UI login is `admin` / `admin`.
 
-> **Note:** `NEBIUS_API_KEY` and `DOCKER_GID` are read automatically from `.env`. Find your Docker GID with `getent group docker | cut -d: -f3` and add it to `.env`.
+> **Note:** `NEBIUS_API_KEY`, `DOCKER_GID`, and `HOST_PROJECT_ROOT` are read automatically from `.env`.
+> Find your Docker GID with `getent group docker | cut -d: -f3`.
+> Set `HOST_PROJECT_ROOT` to the absolute path of this directory on the host (e.g. `echo "HOST_PROJECT_ROOT=$(pwd)" >> .env`).
 
 ## Screenshots
 
@@ -169,28 +185,11 @@ Open `http://localhost:5000`, navigate to experiment **swe-bench-eval**. Each DA
 
 ## Completed Run Example
 
-### Docker Compose run
-
-**Run ID:** `20260625_203000`  
-**Model:** `nebius/moonshotai/Kimi-K2.6`  
-**Dataset:** SWE-bench Verified, test split, slice `0:3` (astropy instances)  
-**Workers:** 3  
-**Deployment:** docker-compose
-
-| Instance | Patch size | Resolved |
-|---|---:|---|
-| `astropy__astropy-12907` | 504 chars | ❌ No |
-| `astropy__astropy-13033` | 1020 chars | ❌ No |
-| `astropy__astropy-13236` | 1924 chars | ❌ No |
-
-**Results:** 0/3 resolved. The agent generated non-empty patches for all three instances; none passed the unit tests on this run.
-
-All artifacts are under `runs/20260625_203000/`.
-
-### Standalone run (best result)
-
-**Run ID:** `20260624_161934`  
-**Deployment:** standalone Airflow (`run-airflow-standalone.sh`)
+**Run ID:** `20260627_115527`
+**Model:** `nebius/moonshotai/Kimi-K2.6`
+**Dataset:** SWE-bench Verified, test split, slice `0:3` (astropy instances)
+**Workers:** 3
+**Deployment:** docker-compose with DockerOperator
 
 | Instance | Resolved |
 |---|---|
@@ -198,16 +197,17 @@ All artifacts are under `runs/20260625_203000/`.
 | `astropy__astropy-13033` | ❌ No |
 | `astropy__astropy-13236` | ✅ Yes |
 
-**Results:** 2/3 resolved, `resolved_rate = 0.6667`. Artifacts under `runs/20260624_161934/`.
+**Results:** 2/3 resolved, `resolved_rate = 0.6667`. All five pipeline tasks completed successfully. Artifacts under `runs/20260627_115527/`.
 
 LLM outputs are non-deterministic; resolved rate varies between runs.
 
 ## Rerun Instructions
 
-To reproduce this exact run:
+To reproduce this run:
 
-1. Ensure Docker images are cached (see Setup above)
-2. Trigger the DAG with:
+1. Build the runner image: `docker build -t swe-bench-runner:latest .`
+2. Ensure SWE-bench Docker images are cached (see Setup above)
+3. Trigger the DAG with:
 ```json
 {
   "split": "test",
@@ -215,7 +215,7 @@ To reproduce this exact run:
   "workers": 3,
   "model": "nebius/moonshotai/Kimi-K2.6",
   "task_slice": "0:3",
-  "run_id": "20260624_161934_repro",
+  "run_id": "20260627_115527_repro",
   "cost_limit": 0
 }
 ```
