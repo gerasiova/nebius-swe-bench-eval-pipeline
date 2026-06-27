@@ -2,10 +2,10 @@
 
 ## Architecture
 
-The pipeline is implemented as an Airflow DAG (`dags/evaluate_agent.py`) with five sequential tasks:
+The pipeline is implemented as an Airflow DAG (`dags/evaluate_agent.py`) with six sequential tasks:
 
 ```
-prepare_run → run_agent → run_eval → collect_eval_output → summarize_and_log
+prepare_run → run_agent → run_eval → collect_eval_output → summarize_and_log → upload_artifacts
 ```
 
 **`prepare_run`** reads Airflow parameters, generates a `run_id` (timestamp-based if not provided), creates the run directory `runs/<run-id>/`, and writes `config.json` with all experiment parameters.
@@ -17,6 +17,8 @@ prepare_run → run_agent → run_eval → collect_eval_output → summarize_and
 **`collect_eval_output`** moves evaluation output files into the run directory. Because the runner container runs as root, this step uses `shutil.copytree` to copy root-owned files that the Airflow process (UID 50000) cannot rename directly.
 
 **`summarize_and_log`** parses the evaluation summary, writes `runs/<run-id>/metrics.json` and `manifest.json`, then logs parameters and metrics to MLflow.
+
+**`upload_artifacts`** uploads the entire `runs/<run-id>/` directory to S3-compatible object storage (MinIO by default, Nebius Object Storage in production) using `boto3`. The bucket is created automatically if it does not exist.
 
 The scripts (`mini-swe-bench-batch.sh`, `swe-bench-eval.sh`) are fully parametrized via environment variables with sensible defaults, so they can also be run manually outside Airflow.
 
@@ -63,6 +65,8 @@ The full stack (Airflow + MLflow + PostgreSQL) runs with a single command.
 - `mlflow` — MLflow tracking server at `http://localhost:5000`
 - `airflow-webserver` — Airflow UI at `http://localhost:8080`
 - `airflow-scheduler` — DAG scheduler
+- `minio` — S3-compatible object storage at `http://localhost:9000` (UI at `http://localhost:9001`)
+- `minio-init` — one-shot container that creates the `swe-bench-artifacts` bucket on first start
 
 The project directory is bind-mounted into Airflow containers at `/opt/project`, so DAGs, scripts, and the host `.venv` (with mini-swe-agent and swebench) are available without rebuilding the image. Run artifacts appear under `runs/` on the host as usual.
 
@@ -92,6 +96,9 @@ MLflow data persists in `mlruns.db` and `mlruns_artifacts/` in the project direc
 > **Note:** `NEBIUS_API_KEY`, `DOCKER_GID`, and `HOST_PROJECT_ROOT` are read automatically from `.env`.
 > Find your Docker GID with `getent group docker | cut -d: -f3`.
 > Set `HOST_PROJECT_ROOT` to the absolute path of this directory on the host (e.g. `echo "HOST_PROJECT_ROOT=$(pwd)" >> .env`).
+>
+> MinIO credentials default to `minioadmin` / `minioadmin` and need not be changed for local use.
+> To use Nebius Object Storage instead, set `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `S3_ENDPOINT_URL`, and `S3_BUCKET_NAME` in `.env`.
 
 ## Screenshots
 
@@ -106,6 +113,10 @@ MLflow data persists in `mlruns.db` and `mlruns_artifacts/` in the project direc
 **MLflow — logged evaluation runs:**
 
 ![MLflow Runs](screenshots/mlflow_runs.png)
+
+**MinIO — uploaded run artifacts:**
+
+![MinIO Artifacts](screenshots/minio_artifacts.png)
 
 ## Running the Pipeline (Docker Compose)
 
