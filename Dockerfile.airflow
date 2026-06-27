@@ -21,6 +21,6 @@ RUN apt-get update && \
 # user-level installs (~/.local) are invisible to subprocesses started by the
 # DAG. System site-packages are always accessible.
 USER airflow
-RUN pip install --no-cache-dir mlflow mini-swe-agent swebench && \
+RUN pip install --no-cache-dir mlflow mini-swe-agent swebench boto3 && \
     pip install --no-cache-dir --no-deps apache-airflow-providers-docker && \
     pip install --no-cache-dir "docker>=6.1.0"

@@ -1,4 +1,4 @@
-# Airflow + MLflow deployment.
+# Airflow + MLflow + MinIO deployment.
 # NEBIUS_API_KEY is read automatically from .env in the same directory.
 #
 # First run:
@@ -8,6 +8,7 @@
 #
 # Airflow UI: http://localhost:8080  (admin / admin)
 # MLflow UI:  http://localhost:5000
+# MinIO UI:   http://localhost:9001  (minioadmin / minioadmin)
 #
 # The project directory is bind-mounted to /opt/project inside Airflow containers,
 # so DAGs, scripts, and the host .venv are all available. Run artifacts appear
@@ -28,6 +29,10 @@ x-airflow-common:
     NEBIUS_API_KEY: ${NEBIUS_API_KEY}
     MLFLOW_TRACKING_URI: sqlite:////opt/project/mlruns.db
     HOST_PROJECT_ROOT: ${HOST_PROJECT_ROOT}
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-minioadmin}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-minioadmin}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
+    S3_BUCKET_NAME: ${S3_BUCKET_NAME:-swe-bench-artifacts}
   group_add:
     - "${DOCKER_GID}"
   volumes:
@@ -96,7 +101,37 @@ services:
       airflow-init:
         condition: service_completed_successfully
 
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      /bin/sh -c "
+        mc alias set local http://minio:9000 minioadmin minioadmin &&
+        mc mb --ignore-existing local/swe-bench-artifacts
+      "
+    restart: "no"
+
 volumes:
   postgres-data:
   mlflow-data:
   airflow-logs:
+  minio-data:

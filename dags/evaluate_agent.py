@@ -210,8 +210,46 @@ def evaluate_agent():
             mlflow.log_artifact(str(run_dir / "metrics.json"))
             mlflow.log_artifact(str(run_dir / "config.json"))
 
+        return run_config
+
+    @task(execution_timeout=timedelta(minutes=15), retries=2)
+    def upload_artifacts(**context):
+        import boto3
+        from botocore.exceptions import ClientError
+
+        run_config = context["ti"].xcom_pull(task_ids="summarize_and_log")
+        run_id = run_config["run_id"]
+        run_dir = RUNS_DIR / run_id
+
+        endpoint = os.environ.get("S3_ENDPOINT_URL", "http://minio:9000")
+        bucket = os.environ.get("S3_BUCKET_NAME", "swe-bench-artifacts")
+        prefix = f"runs/{run_id}/"
+
+        s3 = boto3.client(
+            "s3",
+            endpoint_url=endpoint,
+            aws_access_key_id=os.environ.get("AWS_ACCESS_KEY_ID", "minioadmin"),
+            aws_secret_access_key=os.environ.get("AWS_SECRET_ACCESS_KEY", "minioadmin"),
+        )
+
+        try:
+            s3.head_bucket(Bucket=bucket)
+        except ClientError:
+            s3.create_bucket(Bucket=bucket)
+
+        uploaded = 0
+        for local_path in sorted(run_dir.rglob("*")):
+            if not local_path.is_file():
+                continue
+            s3_key = prefix + local_path.relative_to(run_dir).as_posix()
+            s3.upload_file(str(local_path), bucket, s3_key)
+            uploaded += 1
+
+        print(f"Uploaded {uploaded} files to s3://{bucket}/{prefix}")
+
     prepare = prepare_run()
-    prepare >> run_agent >> run_eval >> collect_eval_output() >> summarize_and_log()
+    logged = summarize_and_log()
+    prepare >> run_agent >> run_eval >> collect_eval_output() >> logged >> upload_artifacts()
 
 
 evaluate_agent()
